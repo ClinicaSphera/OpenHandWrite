@@ -43,6 +43,72 @@ oráculo de fidelidade numérica da Fase 3 (`distribution/MarkWrite/parsing_sand
 `series_id`. A prova de equivalência numérica não é atingida por essas correções; o delta fica
 isolado no relatório de segmentos e será medido contra dados reais na Fase 2.
 
+## Fase 2 — os 3 bugs corrigidos, e o delta medido
+
+Os três foram confirmados lendo o código e corrigidos. O delta na saída dos relatórios sobre o corpus
+foi medido gerando o relatório antes e depois: **zero**. `diff -r` entre os 43 relatórios de antes e
+os 43 de depois saiu vazio, e o mesmo para os HDF5 (com os bugs repostos por monkeypatch para gerar o
+"antes").
+
+Zero é o resultado correto, não erro de medição:
+
+- 42 dos 43 relatórios de segmento do corpus têm **só o cabeçalho**. Segmento nasce automaticamente de
+  `trial_boundaries` (`project.py:777-782`), e TXYP/EPTXYP/XML praticamente não têm trial
+- As árvores do corpus têm no máximo **1 nível** (raiz + `TrialN`). O bug do `getLeveledSegments` só
+  aparece a partir do nível 2
+- `contains()` é chamado pelo relatório de amostras apenas com o kwarg `time`. Os ramos `tag` e
+  `position` são inalcançáveis pelo CLI hoje
+
+Onde os fixes **são** alcançáveis (API direta e árvore sintética), os números:
+
+| Bug | Antes | Depois |
+|---|---|---|
+| `contains(tag=)` — `is` em vez de `==` sobre str montada em runtime | 0/4 segmentos `Trial1..4` reconheciam a própria tag | 4/4 |
+| `contains(position=)` — `&` liga mais forte que `==`, virava comparação encadeada | `ValueError: truth value of an array...` | `True`/`False` corretos |
+| `getLeveledSegments` | Numa sub-árvore, vazava um segmento de outro ramo; O(n²) por nível | Correto; 45,6× mais rápido em árvore de 1000 nós (0,0793s → 0,0017s) |
+
+**Correção parcial da acusação original:** o `getLeveledSegments` chamado na **raiz** — o único jeito
+como os dois chamadores reais o usam (`reports/segment.py:82` e `reports/sample.py:83`) — já produzia
+o conjunto correto, porque a recursão visitava todos os irmãos e a lista deduplicava. O defeito real
+era em sub-árvore e no custo. A correção é uma deleção: 12 linhas viram 3.
+
+## Fase 2 — estado compartilhado eliminado
+
+Revisão adversarial em três lentes encontrou cinco defeitos de severidade alta, todos da mesma
+família: estado que sobrevive entre dois projetos no mesmo processo. Irrelevante num desktop que abre
+um arquivo por vez, **fatal num servidor**.
+
+| Onde | Era | Virou |
+|---|---|---|
+| `segment.py` — `id2obj`, `_nextid`, `_project`, `totalsegmentcount` | Atributos de classe, compartilhados por todos os projetos | `_EstadoDaArvore`, um objeto por árvore. `clear_lookup` e `_clearSegmentCache` deixaram de existir — não há mais nada global para limpar |
+| `file_io.py` — `hdfFile`, `exp_condvars`, `condvars_names` | Atributos de classe; dois HDF5 no mesmo processo brigavam pelo handle | Por instância |
+| `sigproc/parse_strokes.py` — `_dat`, resoluções | Dict de módulo, reatribuído por `parse_velocity_and_curvature` | Parâmetro |
+| `reports/` — `cls.project` | Atributo de classe | Parâmetro |
+
+Travado por `tests/test_estado_compartilhado.py`, com dois casos de 6 threads concorrentes.
+
+**Verificação independente:** abrir `02_Kind.txyp` (1.027 amostras), depois
+`testwintab_drawing.hdf5` (30.997), e reler o primeiro — raiz com id 0 nos dois, contagem de amostras
+intacta.
+
+### Formatação de float — mudança silenciosa de Py2 para Py3
+
+`u'{}'.format(x)` sobre float valia `str(x)` no Python 2.7 (12 dígitos, `%g`), e passou a valer
+`repr(x)` no Python 3.2+. O formatador padrão de coluna é exatamente `u"{}"`, então **toda coluna
+float do relatório** mudaria de representação sem ninguém notar. Corrigido na raiz.
+
+Ressalva registrada: a semântica do Python 2.7 foi deduzida da documentação, não verificada rodando
+Python 2 — não há interpretador 2.7 nesta máquina. A Fase 3 confirma contra o oráculo.
+
+### O que sobrou, deliberadamente
+
+- `project.py:36` `_warning_count` continua global de módulo e nunca é reiniciado (severidade baixa)
+- `SETTINGS` continua dict global mutável. Dois projetos com configurações diferentes no mesmo
+  processo ainda se atrapalham — não estava nos achados, e é o próximo alvo quando a API multiusuário
+  chegar
+- O double-count de `totalsegmentcount` em `fromDict` (round-trip de 3 segmentos devolve 6) é
+  idêntico ao legado e ficou como está
+
 ## Bugs de estado corrigidos na Fase 1
 
 Vazavam entre arquivos abertos no mesmo processo — irrelevantes num app desktop que abre um arquivo

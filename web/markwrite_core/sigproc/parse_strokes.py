@@ -57,9 +57,13 @@ def parse_using_sample_field(pen_samples):
     return ppp_minima
     
 
-_dat = dict()
-temporal_resolution = 0.0
-spatial_resolution = 0.0
+# CORRECAO: `_dat`, `temporal_resolution` e `spatial_resolution` eram globais
+# de MODULO. Toda a deteccao de strokes escrevia neles, entao duas cargas
+# simultaneas no mesmo processo (dois uploads, duas threads) se sobrescreviam:
+# ou saia KeyError (as chaves sao apagadas no fim de cada chamada) ou, pior,
+# stroke_boundaries calculado sobre as amostras do OUTRO arquivo, sem erro
+# nenhum. Agora o dicionario nasce local em parse_velocity_and_curvature e
+# viaja como parametro; as duas resolucoes tambem.
 
 def parse_velocity_and_curvature(series, all_series_dat=None, series_id=None,
                                  progresso=None):
@@ -73,10 +77,9 @@ def parse_velocity_and_curvature(series, all_series_dat=None, series_id=None,
     ele so recebe avisos (frac=None), nunca progresso: sao o unico canal que
     conta ao pesquisador que os dados NAO foram filtrados como esperado.
     """
-    global _dat, temporal_resolution, spatial_resolution
-    _dat = dict()
+    dat = dict()
     if all_series_dat is not None and series_id is not None:
-        all_series_dat[series_id]=_dat
+        all_series_dat[series_id]=dat
     spatial_resolution = SETTINGS['device_spatial_resolution']
     temporal_resolution = SETTINGS['device_temporal_resolution']
 
@@ -90,81 +93,84 @@ def parse_velocity_and_curvature(series, all_series_dat=None, series_id=None,
                 progresso(None, 'TAXA_AMOSTRAGEM_INFERIDA')
             misi = 0.01
             temporal_resolution = 1.0 / misi
-    _dat['x.fc5'] = butter_it(series['x'], 5, temporal_resolution, progresso)
-    _dat['x.fc10'] = butter_it(series['x'], 10, temporal_resolution, progresso)
-    _dat['y.fc5'] = butter_it(series['y'], 5, temporal_resolution, progresso)
-    _dat['y.fc10'] = butter_it(series['y'], 10, temporal_resolution, progresso)
+    dat['x.fc5'] = butter_it(series['x'], 5, temporal_resolution, progresso)
+    dat['x.fc10'] = butter_it(series['x'], 10, temporal_resolution, progresso)
+    dat['y.fc5'] = butter_it(series['y'], 5, temporal_resolution, progresso)
+    dat['y.fc10'] = butter_it(series['y'], 10, temporal_resolution, progresso)
     
-    _dat['series_sample_index'] = np.arange(len(series['time'])) 
+    dat['series_sample_index'] = np.arange(len(series['time'])) 
     # Calculate velocity data
     # NOTE: velocity array index -1 is a copy of index -2 so velocity array 
     # == input array size.
-    (_dat['vx.fc5'], 
-     _dat['vy.fc5'], 
-     _dat['vxy.fc5']) = get_velocity(series['time'], _dat['x.fc5'], _dat['y.fc5'])
-     
-    (_dat['vx.fc10'],
-     _dat['vy.fc10'],
-     _dat['vxy.fc10']) = get_velocity(series['time'], _dat['x.fc10'], _dat['y.fc10'])
+    (dat['vx.fc5'], 
+     dat['vy.fc5'], 
+     dat['vxy.fc5']) = get_velocity(series['time'], dat['x.fc5'], dat['y.fc5'],
+                                    temporal_resolution, spatial_resolution)
+
+    (dat['vx.fc10'],
+     dat['vy.fc10'],
+     dat['vxy.fc10']) = get_velocity(series['time'], dat['x.fc10'],
+                                     dat['y.fc10'], temporal_resolution,
+                                     spatial_resolution)
 
     # Calculate local minima / maxima for xy velocity fc5 and fc10
     # Extrema are stored as index lists that can be used to access xy_fc*
-    extrema = diff(sign(diff(_dat['vxy.fc10'])))
-    _dat['vxy.fc10.minima'] = (extrema > 0).nonzero()[0] + 1
-    _dat['vxy.fc10.maxima'] = (extrema < 0).nonzero()[0] + 1 
-    extrema = diff(sign(diff(_dat['vxy.fc5'])))
-    _dat['vxy.fc5.minima'] = (extrema > 0).nonzero()[0] + 1
-    _dat['vxy.fc5.maxima'] = (extrema < 0).nonzero()[0] + 1 
+    extrema = diff(sign(diff(dat['vxy.fc10'])))
+    dat['vxy.fc10.minima'] = (extrema > 0).nonzero()[0] + 1
+    dat['vxy.fc10.maxima'] = (extrema < 0).nonzero()[0] + 1 
+    extrema = diff(sign(diff(dat['vxy.fc5'])))
+    dat['vxy.fc5.minima'] = (extrema > 0).nonzero()[0] + 1
+    dat['vxy.fc5.maxima'] = (extrema < 0).nonzero()[0] + 1 
     del extrema
     
-    # Assign the first and the last element of a series as an extreme. 
-    fixup_extrema(10)
-    fixup_extrema(5)
+    # Assign the first and the last element of a series as an extreme.
+    fixup_extrema(dat, 10)
+    fixup_extrema(dat, 5)
     
-    # Build _dat[vxy.fc*.extrema] arrays,
+    # Build dat[vxy.fc*.extrema] arrays,
     # where -1 = minima, +1 = maxima, all other elements = 0.
-    _dat['vxy.fc10.extrema'] = np.zeros(len(_dat['vxy.fc10']))
-    _dat['vxy.fc10.extrema'][_dat['vxy.fc10.minima']] = -1
-    _dat['vxy.fc10.extrema'][_dat['vxy.fc10.maxima']] = 1
+    dat['vxy.fc10.extrema'] = np.zeros(len(dat['vxy.fc10']))
+    dat['vxy.fc10.extrema'][dat['vxy.fc10.minima']] = -1
+    dat['vxy.fc10.extrema'][dat['vxy.fc10.maxima']] = 1
 
-    _dat['vxy.fc5.extrema'] = np.zeros(len(_dat['vxy.fc5']))
-    _dat['vxy.fc5.extrema'][_dat['vxy.fc5.minima']] = -1
-    _dat['vxy.fc5.extrema'][_dat['vxy.fc5.maxima']] = 1
+    dat['vxy.fc5.extrema'] = np.zeros(len(dat['vxy.fc5']))
+    dat['vxy.fc5.extrema'][dat['vxy.fc5.minima']] = -1
+    dat['vxy.fc5.extrema'][dat['vxy.fc5.maxima']] = 1
 
     # Get nearest fc10_max to each fc5_max
     def find_nearest_maxfc10(value):
-        return find_nearest(_dat['vxy.fc10.maxima'], value)
+        return find_nearest(dat['vxy.fc10.maxima'], value)
 
     # Any indices MISSING from NN are supernumerous maxima vxy.fc10 point.
-    #NN = vectorize(find_nearest_maxfc10)(_dat['vxy.fc5.maxima'])
+    #NN = vectorize(find_nearest_maxfc10)(dat['vxy.fc5.maxima'])
 
     ## Calculate DAlpha Extrema
 
     # Approximate dalpha for fc10
-    dalpha = get_dalpha(10)
+    dalpha = get_dalpha(dat, 10, spatial_resolution)
 
-    _dat['vxy.fc10.minima.dalpha'] = np.zeros(len(series['time']), dtype=np.float64)
-    _dat['vxy.fc10.minima.dalpha'][_dat['vxy.fc10.minima']] = dalpha
+    dat['vxy.fc10.minima.dalpha'] = np.zeros(len(series['time']), dtype=np.float64)
+    dat['vxy.fc10.minima.dalpha'][dat['vxy.fc10.minima']] = dalpha
     
     # np.int era so um alias para o int embutido e foi removido do numpy 1.24.
-    pre_ix = _dat['vxy.fc10.minima.pre']
-    _dat['vxy.fc10.minima.pre'] = np.zeros(len(series['time']), dtype=int)
-    _dat['vxy.fc10.minima.pre'][_dat['vxy.fc10.minima']] = pre_ix
+    pre_ix = dat['vxy.fc10.minima.pre']
+    dat['vxy.fc10.minima.pre'] = np.zeros(len(series['time']), dtype=int)
+    dat['vxy.fc10.minima.pre'][dat['vxy.fc10.minima']] = pre_ix
 
-    post_ix = _dat['vxy.fc10.minima.post']
-    _dat['vxy.fc10.minima.post'] = np.zeros(len(series['time']), dtype=int)
-    _dat['vxy.fc10.minima.post'][_dat['vxy.fc10.minima']] = post_ix
+    post_ix = dat['vxy.fc10.minima.post']
+    dat['vxy.fc10.minima.post'] = np.zeros(len(series['time']), dtype=int)
+    dat['vxy.fc10.minima.post'][dat['vxy.fc10.minima']] = post_ix
     
     # Get candidate stroke_minima boundaries that pass abs_dalpha_thresh.        
-    filtered_series_minima = _dat['vxy.fc10.minima'][abs(dalpha) > SETTINGS['stroke_detect_abs_dalpha_thresh']]
-    #filtered_series_maxima = _dat['vxy.fc10.maxima'][NN]
+    filtered_series_minima = dat['vxy.fc10.minima'][abs(dalpha) > SETTINGS['stroke_detect_abs_dalpha_thresh']]
+    #filtered_series_maxima = dat['vxy.fc10.maxima'][NN]
 
-    _dat['stroke_id'] = np.zeros(len(series['time']), dtype=np.uint32)
-    _dat['stroke_state'] = np.zeros(len(series['time']), dtype=np.int8)
-    _dat['stroke_state'][:] = -1
+    dat['stroke_id'] = np.zeros(len(series['time']), dtype=np.uint32)
+    dat['stroke_state'] = np.zeros(len(series['time']), dtype=np.int8)
+    dat['stroke_state'][:] = -1
    
-    stroke_bounds = assign_stroke_boundaries(series, filtered_series_minima,
-                                             progresso)
+    stroke_bounds = assign_stroke_boundaries(dat, series,
+                                             filtered_series_minima, progresso)
 
 
     keep_dat_cols = ['x.fc10', 'y.fc10', 'x.fc5', 'y.fc5', 'vxy.fc10', 'vxy.fc5',
@@ -174,10 +180,10 @@ def parse_velocity_and_curvature(series, all_series_dat=None, series_id=None,
 
     # list() obrigatorio: apagar chaves iterando a view .keys() levanta
     # RuntimeError no Python 3.
-    for dk in list(_dat.keys()):
+    for dk in list(dat.keys()):
         if dk not in keep_dat_cols:
-            _dat[dk] = None
-            del _dat[dk]
+            dat[dk] = None
+            del dat[dk]
             
     return stroke_bounds
 
@@ -185,10 +191,13 @@ def parse_velocity_and_curvature(series, all_series_dat=None, series_id=None,
 def butter_it(samples, frequency, sampling_rate, progresso=None):
     """
     """
-    # Pad input array with reflection of first and last [temporal_resolution] 
-    # elements. e.g. 133, for 133 hz. This way we pad using about 1 second 
+    # Pad input array with reflection of first and last [sampling_rate]
+    # elements. e.g. 133, for 133 hz. This way we pad using about 1 second
     # worth of data at each end of the series.
-    pad_len = min(len(samples), int(temporal_resolution))
+    # O legado lia aqui o global `temporal_resolution` em vez do parametro,
+    # mas os dois sempre valeram a mesma coisa: o unico chamador passa
+    # temporal_resolution como sampling_rate.
+    pad_len = min(len(samples), int(sampling_rate))
     padding = samples[:pad_len][::-1] #reverse  order
     padded_data = append(padding, samples)
     padding = samples[-pad_len:][::-1] #reverse  order
@@ -209,7 +218,7 @@ def butter_it(samples, frequency, sampling_rate, progresso=None):
         return samples
 
 # Calculate velocity of given series
-def get_velocity(t, x, y):
+def get_velocity(t, x, y, temporal_resolution, spatial_resolution):
     dx = (x[1:] - x[:-1]) / spatial_resolution
     dx = append(dx, dx[-1])
     dy = (y[1:] - y[:-1]) / spatial_resolution
@@ -223,82 +232,82 @@ def get_velocity(t, x, y):
     return dx/dt, dy/dt, dxy/dt
 
 
-def fixup_extrema(freq):
+def fixup_extrema(dat, freq):
     max_ix_key = "vxy.fc%d.maxima"%(freq)
     min_ix_key = "vxy.fc%d.minima"%(freq)
     klabel = "vxy.fc%d"%(freq)
     
-    if len(_dat[min_ix_key]) == len(_dat[max_ix_key]) == 0:
+    if len(dat[min_ix_key]) == len(dat[max_ix_key]) == 0:
         # no extrema in series
-        if _dat[klabel][0] > _dat[klabel][-1]:
-            _dat[max_ix_key] = append([0],_dat[max_ix_key])
-            _dat[min_ix_key] = append(_dat[min_ix_key],[len(_dat[klabel])-1])
+        if dat[klabel][0] > dat[klabel][-1]:
+            dat[max_ix_key] = append([0],dat[max_ix_key])
+            dat[min_ix_key] = append(dat[min_ix_key],[len(dat[klabel])-1])
         else:
-            _dat[min_ix_key] = append([0],_dat[min_ix_key])
-            _dat[max_ix_key] = append(_dat[max_ix_key],[len(_dat[klabel])-1])
-    elif len(_dat[min_ix_key]) == 0:
-        _dat[min_ix_key] = append([0],_dat[min_ix_key])
-        _dat[min_ix_key] = append(_dat[min_ix_key],[len(_dat[klabel])-1])
-    elif len(_dat[max_ix_key]) == 0:
-        _dat[max_ix_key] = append([0],_dat[max_ix_key])
-        _dat[max_ix_key] = append(_dat[max_ix_key],[len(_dat[klabel])-1])
+            dat[min_ix_key] = append([0],dat[min_ix_key])
+            dat[max_ix_key] = append(dat[max_ix_key],[len(dat[klabel])-1])
+    elif len(dat[min_ix_key]) == 0:
+        dat[min_ix_key] = append([0],dat[min_ix_key])
+        dat[min_ix_key] = append(dat[min_ix_key],[len(dat[klabel])-1])
+    elif len(dat[max_ix_key]) == 0:
+        dat[max_ix_key] = append([0],dat[max_ix_key])
+        dat[max_ix_key] = append(dat[max_ix_key],[len(dat[klabel])-1])
     else:
         # Extrema exist in series
-        if _dat[max_ix_key][0] < _dat[min_ix_key][0] and _dat[max_ix_key][0] > 0:
-            _dat[min_ix_key] = append([0],_dat[min_ix_key])
-        elif _dat[max_ix_key][0] > _dat[min_ix_key][0] and _dat[min_ix_key][0] > 0:
-            _dat[max_ix_key] = append([0],_dat[max_ix_key])
+        if dat[max_ix_key][0] < dat[min_ix_key][0] and dat[max_ix_key][0] > 0:
+            dat[min_ix_key] = append([0],dat[min_ix_key])
+        elif dat[max_ix_key][0] > dat[min_ix_key][0] and dat[min_ix_key][0] > 0:
+            dat[max_ix_key] = append([0],dat[max_ix_key])
 
-        if _dat[max_ix_key][-1] > _dat[min_ix_key][-1] and _dat[max_ix_key][-1] < len(_dat[klabel])-1:
-            _dat[min_ix_key] = append(_dat[min_ix_key],[len(_dat[klabel])-1])
-        elif _dat[max_ix_key][-1] < _dat[min_ix_key][-1] and _dat[min_ix_key][0] < len(_dat[klabel])-1:
-            _dat[max_ix_key] = append(_dat[max_ix_key],[len(_dat[klabel])-1])
+        if dat[max_ix_key][-1] > dat[min_ix_key][-1] and dat[max_ix_key][-1] < len(dat[klabel])-1:
+            dat[min_ix_key] = append(dat[min_ix_key],[len(dat[klabel])-1])
+        elif dat[max_ix_key][-1] < dat[min_ix_key][-1] and dat[min_ix_key][0] < len(dat[klabel])-1:
+            dat[max_ix_key] = append(dat[max_ix_key],[len(dat[klabel])-1])
 
 
 def find_nearest(a, v):
     return (abs(a - v)).argmin()
 
 
-def get_dalpha(freq):
+def get_dalpha(dat, freq, spatial_resolution):
     """
     """
     x_label = 'x.fc%d'%(freq)
     y_label = 'y.fc%d'%(freq)
     sxy_label = 'sxy.fc%d'%(freq)
-    
+
     # Calculate Arc Length between two data points. ####
 
     sres = spatial_resolution
-    dx = diff(_dat[x_label]) / sres
-    dy = diff(_dat[y_label]) / sres
+    dx = diff(dat[x_label]) / sres
+    dy = diff(dat[y_label]) / sres
     dxy = sqrt(square(dx) + square(dy))
-    _dat[sxy_label] = append([0,], cumsum(dxy))  
+    dat[sxy_label] = append([0,], cumsum(dxy))  
     
     del dx
     del dy
     del dxy
         
     # get indexes of vxy.fc10 minima for the actual series
-    vminsxy = _dat[sxy_label][_dat['vxy.fc%d.minima'%(freq)]]
+    vminsxy = dat[sxy_label][dat['vxy.fc%d.minima'%(freq)]]
     
     isd = SETTINGS['stroke_detect_inter_sample_distance'] 
     # find data point of at least inter_sample_distance 
     # spatially distance previous and succeeding        
     def find_pre(x):
         try:
-            return where(_dat[sxy_label] >= (x - isd))[0][0] - 1
+            return where(dat[sxy_label] >= (x - isd))[0][0] - 1
         except:
             return -1
 
     def find_it(x):
         try:
-            return where(_dat[sxy_label] == x)[0][0]
+            return where(dat[sxy_label] == x)[0][0]
         except:
             return -1
 
     def find_post(x):
         try:
-            return where(_dat[sxy_label] >= (x + isd))[0][0]
+            return where(dat[sxy_label] >= (x + isd))[0][0]
         except:
             return -1
 
@@ -306,22 +315,22 @@ def get_dalpha(freq):
     # check if pre is always present, if not choose first value in series
     pre[pre==-1] = 0
     
-    _dat['vxy.fc10.minima.pre'] = pre
+    dat['vxy.fc10.minima.pre'] = pre
     vmin = vectorize(find_it)(vminsxy)
     
     post = vectorize(find_post)(vminsxy)
     # check if post is always present, if not choose last value in series
-    post[post==-1] = len(_dat[sxy_label])-1
-    _dat['vxy.fc10.minima.post'] = post
+    post[post==-1] = len(dat[sxy_label])-1
+    dat['vxy.fc10.minima.post'] = post
 
     # angle between x axis and each line between start and 
     # individual point (i.e., index) which is between start and end
-    alpha1 = arctan2( _dat[y_label][vmin] - _dat[y_label][pre],
-                      _dat[x_label][vmin] - _dat[x_label][pre] ) * ( 180.0 / pi )
+    alpha1 = arctan2( dat[y_label][vmin] - dat[y_label][pre],
+                      dat[x_label][vmin] - dat[x_label][pre] ) * ( 180.0 / pi )
     # angle between x axis and each line between individual point
     # (i.e., index) which is between start and end and end
-    alpha2 = arctan2(_dat[y_label][post] - _dat[y_label][vmin],
-                     _dat[x_label][post] - _dat[x_label][vmin] ) * ( 180.0 / pi )
+    alpha2 = arctan2(dat[y_label][post] - dat[y_label][vmin],
+                     dat[x_label][post] - dat[x_label][vmin] ) * ( 180.0 / pi )
       
     # change in angle
     dalpha = alpha2 - alpha1
@@ -331,7 +340,7 @@ def get_dalpha(freq):
     return dalpha
 
 
-def assign_stroke_boundaries(series_data, stroke_minima, progresso=None):
+def assign_stroke_boundaries(dat, series_data, stroke_minima, progresso=None):
     MOTION = 0
     STROKE_PAUSE = 4
         
@@ -358,8 +367,8 @@ def assign_stroke_boundaries(series_data, stroke_minima, progresso=None):
         for minima in stroke_minima[:-1]:
             start_ix = minima
             end_ix = stroke_minima[i+1]
-            next_sxy = _dat['sxy.fc10'][end_ix]
-            cur_sxy = _dat['sxy.fc10'][start_ix]
+            next_sxy = dat['sxy.fc10'][end_ix]
+            cur_sxy = dat['sxy.fc10'][start_ix]
             dxy = next_sxy - cur_sxy
             if dxy < SETTINGS['stroke_detect_min_stroke_length']:
                 # If stroke distance is less than min_stroke_length thresh,
@@ -372,7 +381,7 @@ def assign_stroke_boundaries(series_data, stroke_minima, progresso=None):
                     current_stroke=[len(stroke_boundaries)+1, STROKE_PAUSE, start_ix, end_ix]
             else:
                 # Use mean velocity test
-                avg_vel = _dat['vxy.fc10'][start_ix:end_ix].mean()
+                avg_vel = dat['vxy.fc10'][start_ix:end_ix].mean()
                 if avg_vel < SETTINGS['stroke_detect_min_stroke_velocity']:
                     if current_stroke:
                         # Expand current pause.

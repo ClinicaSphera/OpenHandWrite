@@ -51,15 +51,22 @@ class DataImporter(object):
     with dtype markwrite_pendata_format
     
     The array returned by .asarray() will already have already had status data
-    processed by the setstatusdata() implementaton. Default setstatusdata 
+    processed by the setstatusdata() implementaton. Default setstatusdata
     is a direct pass through of the pendata array, with no changes made.
+
+    CORRECAO: os importadores eram usados como CLASSE (todos os metodos eram
+    classmethod) e guardavam o estado da carga em atributos de classe -
+    `hdfFile`, `exp_condvars`, `condvars_names`. Duas cargas no mesmo processo
+    dividiam esse estado: o segundo `_load` fechava o HDF5 que o primeiro ainda
+    estava lendo, e as variaveis de condicao de um arquivo apareciam no
+    relatorio do outro. Agora sao metodos de instancia e cada carga cria o seu
+    importador (project.py, MarkWriteProject.__init__).
     '''
     _ADD_SAMPLE_COL_COUNT = 8
     def __init__(self):
         pass
 
-    @classmethod
-    def validate(cls, file_path):
+    def validate(self, file_path):
         '''
         Checks that the file pointed to by file_path is formatted as expected
         by the DataImporter subclass being used.
@@ -68,8 +75,7 @@ class DataImporter(object):
         '''
         return True
 
-    @classmethod
-    def parse(cls, file_path):
+    def parse(self, file_path):
         '''
         Return a list of tuples, with each tuple representing a single data
         point parsed from the file. Each tuple must have 5 elements, with the
@@ -93,8 +99,7 @@ class DataImporter(object):
         '''
         return []
 
-    @classmethod
-    def asarray(cls, file_path):
+    def asarray(self, file_path):
         '''
         Read the file pointed to by file_path, extract the pen digitizer data,
         and return the data as a numpy ndarray.
@@ -102,15 +107,14 @@ class DataImporter(object):
         :param file_path:
         :return:
         '''
-        if cls.validate(file_path) is False:
+        if self.validate(file_path) is False:
             raise IOError("File could not be imported. Invalid format for DataImporter.")
 
-        txyps_array = [s+(0,)*cls._ADD_SAMPLE_COL_COUNT for s in cls.parse(file_path)]        
+        txyps_array = [s+(0,)*self._ADD_SAMPLE_COL_COUNT for s in self.parse(file_path)]        
         
-        return cls.postprocess(np.asarray(txyps_array, markwrite_pendata_format))
+        return self.postprocess(np.asarray(txyps_array, markwrite_pendata_format))
 
-    @classmethod
-    def postprocess(cls, pendata):
+    def postprocess(self, pendata):
         """
         Process the pendata array, updating sample data as needed. 
         
@@ -136,33 +140,31 @@ class EyePenDataImporter(DataImporter):
     def __init__(self):
         DataImporter.__init__(self)
 
-    @classmethod
-    def validate(cls, file_path):
+    def validate(self, file_path):
         line1 = u'T	X	Y	P'
         with codecs.open(file_path, "r", "utf-8") as f:
             return f.readline().startswith(line1)
         return False
 
-    @classmethod
-    def parse(cls, file_path):
+    def parse(self, file_path):
         list_result = []
         with codecs.open(file_path, "r", "utf-8") as f:
             last_sample=None
             for line_index, tab_line in enumerate(f):
-                if line_index < cls.DATA_START_LINE_INDEX:
+                if line_index < self.DATA_START_LINE_INDEX:
                     # skip hearer row and first row of 0's
                     continue
                 try:
                     line_tokens = tab_line.split(u'\t')
-                    xp = int(line_tokens[cls.X_COLUMN_IX].strip())
-                    yp = int(line_tokens[cls.Y_COLUMN_IX].strip())
-                    spress = int(line_tokens[cls.PRESS_COLUMN_IX].strip(u' \r\n'))
+                    xp = int(line_tokens[self.X_COLUMN_IX].strip())
+                    yp = int(line_tokens[self.Y_COLUMN_IX].strip())
+                    spress = int(line_tokens[self.PRESS_COLUMN_IX].strip(u' \r\n'))
 
                     # All samples in txyp file are pressed samples
                     status = SAMPLE_STATES['PRESSED']
 
                     #skip any 0 pressure samples and set last_sample to None
-                    if spress == 0:# and last_sample and last_sample[cls.X_COLUMN_IX] == xp and last_sample[cls.Y_COLUMN_IX] == yp:
+                    if spress == 0:# and last_sample and last_sample[self.X_COLUMN_IX] == xp and last_sample[self.Y_COLUMN_IX] == yp:
                             # skip sample and set last_sample to None
                             last_sample = None
                             continue
@@ -170,7 +172,7 @@ class EyePenDataImporter(DataImporter):
                     if last_sample is None:
                         status += SAMPLE_STATES['FIRST_PRESS']
 
-                    dsample = (float(line_tokens[cls.TIME_COLUMN_IX].strip())/1000.0,
+                    dsample = (float(line_tokens[self.TIME_COLUMN_IX].strip())/1000.0,
                          xp,
                          yp,
                          spress,
@@ -194,38 +196,36 @@ class TabDelimitedDataImporter(DataImporter):
 
     DATA_START_LINE_INDEX = 1
 
-    exp_condvars = None
-    condvars_names = None  
-            
     def __init__(self):
         DataImporter.__init__(self)
+        # Estado da carga, por INSTANCIA. Ver o comentario em DataImporter.
+        self.exp_condvars = None
+        self.condvars_names = None
 
-    @classmethod
-    def validate(cls, file_path):
+    def validate(self, file_path):
         line1 = u'T	X	Y	P'
         with codecs.open(file_path, "r", "utf-8") as f:
             ffl1=f.readline().strip(u' \r\n')
             return ffl1.startswith(line1)
         return False
 
-    @classmethod
-    def parse(cls, file_path):
+    def parse(self, file_path):
         list_result = []
         condvars_array=[]
         with codecs.open(file_path, "r", "utf-8") as f:
-            cls.exp_condvars = None
-            cls.condvars_names = None  
+            self.exp_condvars = None
+            self.condvars_names = None  
             for line_index, tab_line in enumerate(f):
                 tab_line = tab_line.strip(u' \r\n')
-                if line_index < cls.DATA_START_LINE_INDEX:
+                if line_index < self.DATA_START_LINE_INDEX:
                     # skip hearer row
                     continue
                 try:
                     tab_line = tab_line.replace(u'\t', u' ')
                     if tab_line.startswith(u'!TRIAL_CV_LABELS'):
-                        if cls.condvars_names is None:
+                        if self.condvars_names is None:
                             line_tokens = tab_line.split(u' ')
-                            cls.condvars_names = [str(n) for n in line_tokens[1:]]
+                            self.condvars_names = [str(n) for n in line_tokens[1:]]
                         continue
 
                     if tab_line.startswith(u'!TRIAL_CV_VALUES'):
@@ -235,17 +235,17 @@ class TabDelimitedDataImporter(DataImporter):
                     
                     line_tokens = tab_line.split(u' ')
                     list_result.append(
-                    (float(line_tokens[cls.TIME_COLUMN_IX].strip())/1000.0,
-                         int(line_tokens[cls.X_COLUMN_IX].strip()),
-                         int(line_tokens[cls.Y_COLUMN_IX].strip()),
-                         int(line_tokens[cls.PRESS_COLUMN_IX]),
+                    (float(line_tokens[self.TIME_COLUMN_IX].strip())/1000.0,
+                         int(line_tokens[self.X_COLUMN_IX].strip()),
+                         int(line_tokens[self.Y_COLUMN_IX].strip()),
+                         int(line_tokens[self.PRESS_COLUMN_IX]),
                          0
                          ))
 
                 except IndexError:
                     logger.warning("Note: Skipping Line %d. Contains %d Tokens.", len(list_result), len(line_tokens))
 
-            if cls.condvars_names and condvars_array:
+            if self.condvars_names and condvars_array:
                 cvdtype=[]
                 for i, lt in enumerate(condvars_array[0]):
                     etype = 'U16'
@@ -258,7 +258,7 @@ class TabDelimitedDataImporter(DataImporter):
                             etype = np.float64
                         except: 
                             pass
-                    cvdtype.append((cls.condvars_names[i], etype))
+                    cvdtype.append((self.condvars_names[i], etype))
                 cvdtype = np.dtype(cvdtype)
                     
                 temparray_ = []
@@ -272,19 +272,18 @@ class TabDelimitedDataImporter(DataImporter):
                                 cv = float(cv)
                             except: 
                                 pass
-                        if cls.condvars_names[i].find("TRIAL_START")>=0:
+                        if self.condvars_names[i].find("TRIAL_START")>=0:
                             cv = cv / 1000.0    
-                        elif cls.condvars_names[i].find("TRIAL_END")>=0:
+                        elif self.condvars_names[i].find("TRIAL_END")>=0:
                             cv = cv / 1000.0    
                         temp_elem_.append(cv)                        
                     temparray_.append(tuple(temp_elem_))
                 condvars_array = temparray_
 
-                cls.exp_condvars = np.asarray(condvars_array, dtype=cvdtype)
+                self.exp_condvars = np.asarray(condvars_array, dtype=cvdtype)
         return list_result
 
-    @classmethod
-    def postprocess(cls,pendata):
+    def postprocess(self,pendata):
         # Set initial sample state to HOVERING or PRESSED based on pressure
         pendata['state'][pendata['pressure']==0]=SAMPLE_STATES["HOVERING"]
         pendata['state'][pendata['pressure']>0]=SAMPLE_STATES["PRESSED"]
@@ -389,38 +388,41 @@ from tables import open_file
 from collections import namedtuple
 
 class HubDatastoreImporter(DataImporter):
-    hdfFile = None
-    exp_condvars = None
-    condvars_names = None
     WINTAB_TABLET_SAMPLE=91
+
     def __init__(self):
         DataImporter.__init__(self)
+        # Handle do PyTables, por INSTANCIA. Ver o comentario em DataImporter:
+        # como atributo de classe, a segunda importacao de HDF5 do processo
+        # fechava o arquivo que a primeira ainda estava lendo (ClosedFileError,
+        # ou dados truncados sem erro nenhum).
+        self.hdfFile = None
+        self.exp_condvars = None
+        self.condvars_names = None
 
 
-    @classmethod
-    def _getEventMappingInformation(cls):
+    def _getEventMappingInformation(self):
         """
         Returns details on how ioHub Event Types are mapped to tables within
         the given DataStore file.
         """
-        if cls.hdfFile:
+        if self.hdfFile:
             eventMappings=dict()
-            class_2_table=cls.hdfFile.root.class_table_mapping
-            EventTableMapping=namedtuple('EventTableMapping',cls.hdfFile.root.class_table_mapping.colnames)
+            class_2_table=self.hdfFile.root.class_table_mapping
+            EventTableMapping=namedtuple('EventTableMapping',self.hdfFile.root.class_table_mapping.colnames)
             for row in class_2_table[:]:
                 eventMappings[row['class_id']]=EventTableMapping(*row)
             return eventMappings
         return None
         
-    @classmethod
-    def _getPenSampleEvents(cls, condition_str = None):
+    def _getPenSampleEvents(self, condition_str = None):
         """
         Get the Pen Sample Events from the iohub hdf5 file.
         Return value is a row iterator for events of that type.
         """
-        event_mapping_info=cls._getEventMappingInformation().get(cls.WINTAB_TABLET_SAMPLE)
+        event_mapping_info=self._getEventMappingInformation().get(self.WINTAB_TABLET_SAMPLE)
         if event_mapping_info:
-            cond="(type == %d)"%(cls.WINTAB_TABLET_SAMPLE)
+            cond="(type == %d)"%(self.WINTAB_TABLET_SAMPLE)
             if condition_str:
                 cond+=" & "+condition_str
             # A coluna table_path da tabela class_table_mapping e um campo 'S*'
@@ -432,42 +434,38 @@ class HubDatastoreImporter(DataImporter):
             # next(...) substitui o .next() do Python 2. O comportamento e
             # mantido igual ao legado: avanca o iterador uma vez e devolve o
             # proprio objeto Row, que continua iteravel a partir dai.
-            return next(cls.hdfFile.get_node(table_path).where(cond))
+            return next(self.hdfFile.get_node(table_path).where(cond))
         return []
 
-    @classmethod
-    def _close(cls):
-        if cls.hdfFile:
-            cls.hdfFile.close()
-            cls.hdfFile = None
+    def _close(self):
+        if self.hdfFile:
+            self.hdfFile.close()
+            self.hdfFile = None
     
-    @classmethod
-    def _load(cls, file_path):
+    def _load(self, file_path):
         try:
-            cls._close()
-            cls.hdfFile=open_file(file_path, 'r')
-            return cls.hdfFile
+            self._close()
+            self.hdfFile=open_file(file_path, 'r')
+            return self.hdfFile
         except:
             logger.error("Error openning ioHub HDF5 file.")
             traceback.print_exc()
         return None
 
-    @classmethod
-    def validate(cls, file_path):
+    def validate(self, file_path):
         file_valid = False
-        if cls._load(file_path):
-            if cls._getPenSampleEvents():
+        if self._load(file_path):
+            if self._getPenSampleEvents():
                 file_valid = True    
-        cls._close()
+        self._close()
         return file_valid
 
-    @classmethod
-    def parse(cls, file_path):
+    def parse(self, file_path):
         list_result = []
-        if cls._load(file_path) is None:
+        if self._load(file_path) is None:
             return list_result
 
-        for r in cls._getPenSampleEvents():
+        for r in self._getPenSampleEvents():
             list_result.append((
                              r['time'],
                              r['x'],
@@ -477,17 +475,17 @@ class HubDatastoreImporter(DataImporter):
                              ))
 
         try:
-            cls.exp_condvars = None
-            cls.condvars_names = None            
-            cv_group = cls.hdfFile.root.data_collection.condition_variables
+            self.exp_condvars = None
+            self.condvars_names = None            
+            cv_group = self.hdfFile.root.data_collection.condition_variables
             if "EXP_CV_1" in cv_group._v_leaves:
-                cls.exp_condvars = cv_group._v_leaves["EXP_CV_1"].read()
-                cls.condvars_names = cls.exp_condvars.dtype.names
+                self.exp_condvars = cv_group._v_leaves["EXP_CV_1"].read()
+                self.condvars_names = self.exp_condvars.dtype.names
         except:
-            cls.exp_condvars = None
-            cls.condvars_names = None
+            self.exp_condvars = None
+            self.condvars_names = None
 
-        cls._close()
+        self._close()
         return list_result
 
     def __del__(self):
@@ -502,8 +500,7 @@ class XmlDataImporter(DataImporter):
     def __init__(self):
         DataImporter.__init__(self)
 
-    @classmethod
-    def validate(cls, file_path):
+    def validate(self, file_path):
         try:
             xml_root = ET.parse(file_path)
             # TODO: Use element near start of file to verify that XML
@@ -513,8 +510,7 @@ class XmlDataImporter(DataImporter):
             pass
         return False
 
-    @classmethod
-    def parse(cls, file_path):
+    def parse(self, file_path):
         list_result = []
         xml_root = ET.parse(file_path).getroot()
         for stroke_set in xml_root.iter(u'strokes'):

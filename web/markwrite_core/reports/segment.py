@@ -15,9 +15,13 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <http://www.gnu.org/licenses/>.
 
+import logging
+
 import numpy as np
+
 from . import ReportExporter
-from weakref import proxy
+
+logger = logging.getLogger(__name__)
 
 class SegmentLevelReportExporter(ReportExporter):
     """
@@ -43,14 +47,12 @@ class SegmentLevelReportExporter(ReportExporter):
         * next_penpress_time: The first pen data point following to the end
                               of the segment, that has a pressure value > 0
     """
-    progress_dialog_title = "Saving Pen Data Segmentation Report .."
-    progress_update_rate=1
     segpathsep=u'->'
     def __init__(self):
         ReportExporter.__init__(self)
 
     @classmethod
-    def columnnames(cls):
+    def columnnames(cls, projeto, config):
         column_names=['file',
                       'seg_id',
                       'category',
@@ -69,19 +71,15 @@ class SegmentLevelReportExporter(ReportExporter):
         return column_names
 
     @classmethod
-    def datarowcount(cls):
-        return cls.project.segmenttree.totalsegmentcount
-
-    @classmethod
-    def datarows(cls):
-        pendata = cls.project.pendata
+    def datarows(cls, projeto, config):
+        pendata = projeto.pendata
         pointcount=pendata.shape[0]
         nonzero_pressure_ixs = np.nonzero(pendata['pressure'])[0]
-        segment_tree = cls.project.segmenttree
+        segment_tree = projeto.segmenttree
         catname = segment_tree.name
         filename=catname=segment_tree.name
 
-        for level_num, segment_list in cls.project.segmenttree.getLeveledSegments().items():
+        for level_num, segment_list in segment_tree.getLeveledSegments().items():
             for segment in segment_list:
                 # Some QString's seem to be slipping through
                 # so convert all to unicode str. This could be optimized.
@@ -105,8 +103,15 @@ class SegmentLevelReportExporter(ReportExporter):
                         nix = nonzero_pressure_ixs.shape[0]-1
                     next_nonzero_ix = nonzero_pressure_ixs[nix]
                     if next_nonzero_ix >= pointcount:
-                        raise RuntimeWarning("WARNING: next_nonzero_ix of {} >= {} pen data array length. Setting to {}".format(next_nonzero_ix, pointcount, pointcount-1))                        
-                        next_nonzero_ix = pointcount-1                      
+                        # Era um `raise RuntimeWarning(...)`, que abortava o
+                        # relatorio e deixava a linha seguinte (o clamp) como
+                        # codigo morto. O clamp e a intencao real da mensagem:
+                        # avisar e seguir com o ultimo indice valido.
+                        logger.warning(
+                            "next_nonzero_ix of %d >= %d pen data array "
+                            "length. Setting to %d",
+                            next_nonzero_ix, pointcount, pointcount-1)
+                        next_nonzero_ix = pointcount-1
                     next_penpress_time = pendata['time'][next_nonzero_ix]
                     
                 yield [filename,

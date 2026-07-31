@@ -1,0 +1,1 @@
+file	seg_id	category	level	segpath	name	start_time	end_time	duration	start_index	end_index	sample_count	subsegment_count	prev_penpress_time	next_penpress_time

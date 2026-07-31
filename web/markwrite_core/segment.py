@@ -23,6 +23,30 @@ from .settings import SETTINGS, X_FIELD, Y_FIELD
 
 logger = logging.getLogger(__name__)
 
+
+class _EstadoDaArvore(object):
+    """
+    Estado compartilhado por UMA arvore de segmentos: contador de ids, indice
+    id -> segmento, projeto dono e contagem total de segmentos.
+
+    CORRECAO: os quatro eram atributos de CLASSE de PenDataSegmentCategory,
+    ou seja, um unico jogo de valores para o processo inteiro. Com dois
+    projetos vivos ao mesmo tempo (upload concorrente, cache de sessao) o
+    segundo sequestrava o primeiro em silencio: `id2obj[0]` passava a apontar
+    para a raiz do projeto novo (um segmento criado no projeto A nascia na
+    arvore de B) e `_project` passava a apontar para o pendata novo (as
+    colunas start_index/end_index/prev_penpress_time/next_penpress_time do
+    Relatorio de Segmentos saiam do arquivo errado, ou o relatorio quebrava
+    com ValueError). Agora cada raiz cria o seu estado e os filhos o recebem
+    do pai.
+    """
+    def __init__(self):
+        self.nextid = 0
+        self.id2obj = WeakValueDictionary()
+        self.project = None
+        self.totalsegmentcount = 0
+
+
 class PenDataSegmentCategory(object):
     """
     PenDataSegmentCategory is the root of a MarkWriteProject segment tree.
@@ -32,10 +56,6 @@ class PenDataSegmentCategory(object):
     When a user creates a Segment in the MarkWrite GUI App, a PenDataSegment
     is created, which is a subclass of this class.
     """
-    _nextid=0
-    totalsegmentcount=0
-    id2obj=WeakValueDictionary()
-    _project = None
     _serialize_attributes=(
                             '_name',
                             'id',
@@ -45,30 +65,39 @@ class PenDataSegmentCategory(object):
                             '_locked',
                             'totalsegmentcount'
                           )
-    def __init__(self, name=None, parent=None, clear_lookup=True, project = None, id=None):
+    def __init__(self, name=None, parent=None, project=None, id=None):
         self._name=name
         if name is None:
             self._name = u"Default Segment Category"
 
-        if id is not None:
-            self.id = id
-        else:
-            self._id = self.nextid
-
-        if clear_lookup:
-            self.id2obj.clear()
-
-        self.id2obj[self._id]=self
         # weakref.proxy to this segment's parent segment.
         # If segment is child of project node in gui tree, then parent
         # should be None.
         # Get using parent property.
+        # O parent e resolvido ANTES do id porque o contador de ids agora vem
+        # do estado da arvore, e o estado da arvore vem do pai.
         self._parent = None
         if parent:
             if isinstance(parent,ProxyType):
                 self._parent = parent
             else:
                 self._parent = proxy(parent)
+
+        if self._parent is None:
+            # Raiz: comeca uma arvore nova, com contador e indice proprios.
+            # (O antigo parametro clear_lookup saiu: com o indice por arvore
+            # nao ha mais nada global para limpar.)
+            self._estado = _EstadoDaArvore()
+        else:
+            self._estado = self._parent._estado
+
+        if id is not None:
+            self.id = id
+        else:
+            self._id = self.nextid
+
+        self._estado.id2obj[self._id]=self
+
         # List of 0 - N child (sub) segments associated with this segment.
         # If segment has no children, then _childsegments should be [].
         # Get childsegments property.
@@ -79,29 +108,39 @@ class PenDataSegmentCategory(object):
         self._locked=False
 
         self._cond_vars=None
-        
+
         if project:
             if isinstance(project,ProxyType):
-                PenDataSegmentCategory._project = project
+                self._estado.project = project
             else:
-                PenDataSegmentCategory._project = proxy(project)
+                self._estado.project = proxy(project)
 
-    @classmethod
-    def _clearSegmentCache(cls):
-        # CORRECAO: o legado zerava cls._id, atributo que nao existe na classe
-        # (o contador de ids e _nextid, definido acima). O efeito era o
-        # contador nunca reiniciar entre arquivos abertos no mesmo processo: a
-        # raiz do 2o projeto recebia id != 0 e a regra "amostra nao segmentada
-        # == segment_id 0" (project.py, unsegmentedpendata) deixava de valer.
-        cls._nextid=0
-        cls.id2obj.clear()
-        cls._project=None
-        PenDataSegmentCategory.totalsegmentcount=0
+    @property
+    def id2obj(self):
+        """
+        Indice id -> segmento da arvore a que este segmento pertence.
+
+        :return: WeakValueDictionary
+        """
+        return self._estado.id2obj
+
+    @property
+    def totalsegmentcount(self):
+        """
+        Numero de segmentos criados nesta arvore.
+
+        :return: int
+        """
+        return self._estado.totalsegmentcount
+
+    @totalsegmentcount.setter
+    def totalsegmentcount(self, n):
+        self._estado.totalsegmentcount = n
 
     @property
     def nextid(self):
-        nid = PenDataSegmentCategory._nextid
-        PenDataSegmentCategory._nextid+=1
+        nid = self._estado.nextid
+        self._estado.nextid += 1
         return nid
 
     @property
@@ -122,8 +161,8 @@ class PenDataSegmentCategory(object):
         :return: None
         """
         self._id = n
-        if self._nextid <= n:
-            PenDataSegmentCategory._nextid = n+1
+        if self._estado.nextid <= n:
+            self._estado.nextid = n+1
 
     @property
     def name(self):
@@ -224,7 +263,7 @@ class PenDataSegmentCategory(object):
         self._childsegments.append(s)
         self._childsegments = sorted(self._childsegments, key=attrgetter('starttime'))
         self._childsegment_ids.insert(self._childsegments.index(s),s.id)
-        PenDataSegmentCategory.totalsegmentcount+=1
+        self._estado.totalsegmentcount+=1
 
     def removeChild(self, s):
         """
@@ -237,7 +276,7 @@ class PenDataSegmentCategory(object):
         seg_index = self._childsegment_ids.index(s.id)
         self._childsegment_ids.remove(s.id)
         self._childsegments.pop(seg_index)
-        PenDataSegmentCategory.totalsegmentcount-=1
+        self._estado.totalsegmentcount-=1
 
     @property
     def parent(self):
@@ -292,7 +331,7 @@ class PenDataSegmentCategory(object):
 
         :return: MarkWriteProject
         """
-        return self._project
+        return self._estado.project
 
     @property
     def path(self):
@@ -367,10 +406,10 @@ class PenDataSegmentCategory(object):
 
         | arg data types | kwarg name | evaluation |
         | float, np.floating | time       | self.starttime <= time <= self.endtime |
-        | list or tuple of two floats | position   | np.any(self.pendata[X_FIELD]==x & self.pendata[Y_FIELD]==y) |
+        | list or tuple of two floats | position   | np.any((self.pendata[X_FIELD]==x) & (self.pendata[Y_FIELD]==y)) |
         | int, np.integer | pressure   | np.any(self.pendata['pressure']==v) |
         | list or tuple of two ints | timeperiod | timeperiod[0] > self.starttime and timeperiod[1] < self.endtime |
-        | str | tag        | self.name is tag |
+        | str | tag        | self.name == tag |
         | PenDataSegment | child      | child.id in self._childsegment_ids|
 
         :return: bool
@@ -381,14 +420,23 @@ class PenDataSegmentCategory(object):
                 return self.starttime <= v <= self.endtime
             elif k == 'position':
                 x, y = v
-                return np.any(self.pendata[X_FIELD]==x & self.pendata[Y_FIELD]==y)
+                # CORRECAO: sem os parenteses, `&` tem precedencia maior que
+                # `==` e a expressao virava a comparacao encadeada
+                # `pendata[X] == (x & pendata[Y]) == y`, que em ndarray levanta
+                # ValueError ("truth value of an array is ambiguous"). O teste
+                # de posicao nunca respondia; sempre estourava.
+                return np.any((self.pendata[X_FIELD]==x) & (self.pendata[Y_FIELD]==y))
             elif k == 'pressure':
                 return np.any(self.pendata['pressure']==v)
             elif k == 'timeperiod':
                 stime, etime = v
                 return stime > self.starttime and etime < self.endtime
             elif k == 'tag':
-                return self.name is v
+                # CORRECAO: era `self.name is v`, identidade de objeto. Nomes de
+                # segmento sao montados em tempo de execucao (u"Trial%d" % n),
+                # entao a comparacao so dava True por acaso, quando o CPython
+                # reaproveitava a mesma str. Comparacao de tag e por valor.
+                return self.name == v
             elif k == 'child':
                 return v.id in self._childsegment_ids
             else:
@@ -447,18 +495,17 @@ class PenDataSegmentCategory(object):
 
         if curlvl not in segsbylvl:
             segsbylvl[curlvl]=[]
-            
-        if self.parent:
-            lsegs=[]
-            for c in self.parent.children:
-                lsegs+=c.children
-            for s in lsegs:
-                if s not in segsbylvl[curlvl]: 
-                    segsbylvl[curlvl].append(s)
-        else:
-            for s in list(self.children):
-                if s not in segsbylvl[curlvl]: 
-                    segsbylvl[curlvl].append(s)
+
+        # CORRECAO: o ramo `if self.parent:` percorria self.parent.children, ou
+        # seja, coletava os filhos dos IRMAOS em vez dos proprios filhos. Como a
+        # recursao visita todos os irmaos e a lista deduplica, chamando na raiz
+        # o conjunto final saia igual - so que montado N vezes (O(N^2) por
+        # nivel). Ja para uma chamada em sub-arvore (seg.getLeveledSegments())
+        # o resultado vinha errado: trazia segmentos de outros ramos. Os dois
+        # ramos viram um so, que e o que a docstring sempre prometeu.
+        for s in list(self.children):
+            if s not in segsbylvl[curlvl]:
+                segsbylvl[curlvl].append(s)
 
         for c in self.children:
             c.getLeveledSegments(curlvl+1,segsbylvl)
@@ -485,7 +532,7 @@ class PenDataSegmentCategory(object):
 
         :return: ndarray
         """
-        return self._project.pendata
+        return self._estado.project.pendata
 
     @property
     def starttime(self):
@@ -560,20 +607,23 @@ class PenDataSegmentCategory(object):
         """
         return self.pendata[self.pendata['pressure']==0]
 
-    @classmethod
-    def calculateTrimmedSegmentIndexBoundsFromTimeRange(cls, starttime, endtime):
+    def calculateTrimmedSegmentIndexBoundsFromTimeRange(self, starttime, endtime):
         """
-        This method should only be used by the MarkWrite GUI app.
-
         Calculates the first and last array indices in self.project.pendata
         that would be used for creating a segment with the uncorrected
         time range provided by starttime, endtime.
+
+        CORRECAO: era classmethod e lia `cls._project`, o projeto carregado por
+        ULTIMO no processo. E este metodo que alimenta as colunas de indice do
+        Relatorio de Segmentos, entao carregar um segundo arquivo fazia o
+        relatorio do primeiro sair com indices do segundo (ou quebrar). Agora e
+        metodo de instancia e usa o projeto da propria arvore.
 
         :param starttime:
         :param endtime:
         :return:
         """
-        pendata = cls._project.pendata
+        pendata = self._estado.project.pendata
         mask = None
         if SETTINGS['new_segment_trim_0_pressure_points']:
             mask = (pendata['time'] >= starttime) & (pendata['time'] <=endtime) & (pendata['pressure'] > 0)
@@ -621,7 +671,7 @@ class PenDataSegmentCategory(object):
         """
         if parent is None:
             seg = PenDataSegmentCategory(name=d['_name'], project=project, id=d['id'])
-            PenDataSegmentCategory.totalsegmentcount=d['totalsegmentcount']
+            seg.totalsegmentcount=d['totalsegmentcount']
         else:
             pd = parent.project.getPenDataForTimePeriod(*d['timerange'])
             seg = PenDataSegment(name=d['_name'], pendata=pd, parent=parent, fulltimerange=d['timerange'], id=d['id'])
@@ -685,7 +735,7 @@ class PenDataSegment(PenDataSegmentCategory):
         :param id: int: Segment id. Only used when recreating segments from a saved .mpw file.
         :return: PenDataSegment
         """
-        PenDataSegmentCategory.__init__(self,name, parent, False, id=id)
+        PenDataSegmentCategory.__init__(self, name, parent, id=id)
 
         if fulltimerange is None:
             fulltimerange = pendata['time'][[0,-1]]
@@ -764,7 +814,7 @@ class PenDataSegment(PenDataSegmentCategory):
         period_count = 0
         if len(ix_bounds)>0:
             min_ix, max_ix = ix_bounds
-            start_ixs,stop_ixs,lengths=PenDataSegmentCategory._project.nonzero_region_ix
+            start_ixs,stop_ixs,lengths=self._estado.project.nonzero_region_ix
             period_count = np.nonzero(np.logical_and(start_ixs<max_ix,start_ixs>=min_ix))[0].shape[0]
         project_properties = OrderedDict()
         project_properties['Name'] = [self.name,]

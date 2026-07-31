@@ -20,34 +20,62 @@ import numpy as np
 from . import ReportExporter
 from ..util import convertSampleStateValue
 
+# Ordens possiveis das colunas de variaveis de condicao do trial:
+#
+#   'embutida'      - variaveis de condicao por ULTIMO, como no relatorio que
+#                     vinha dentro do MarkWrite (reports/sample.py:37-38).
+#   'customreports' - variaveis de condicao por PRIMEIRO, como na versao que os
+#                     pesquisadores usavam via customreports.py:499-520.
+#
+# As duas geram exatamente as mesmas colunas, so muda a posicao do bloco de
+# condicao. O arquivo customreports.py em si nao e carregado; a ordenacao foi
+# reimplementada aqui.
+#
+# ATENCAO: 'embutida' tem o desalinhamento do issue #225 (corrigido no commit
+# dfa63f3 apenas dentro do customreports.py): quando a amostra nao esta em
+# nenhum segmento, a linha e cortada no meio e os valores de condicao caem nas
+# colunas cat1.L*. E mantida assim de proposito, para reproduzir byte a byte os
+# relatorios ja gerados pelo desktop. Para dados novos, use 'customreports'.
+ORDENS_COLUNAS = ('embutida', 'customreports')
+ORDEM_COLUNAS_PADRAO = 'embutida'
+
+
 class PenSampleReportExporter(ReportExporter):
-    progress_dialog_title = "Saving Pen Point Sample Level Report .."
-    progress_update_rate=10
     formating=dict(time=u'{:.3f}')
     def __init__(self):
         ReportExporter.__init__(self)
 
     @classmethod
-    def columnnames(cls):
+    def _ordem_colunas(cls, config):
+        """Le config['ordem_colunas'], validando o valor."""
+        ordem = (config or {}).get('ordem_colunas', ORDEM_COLUNAS_PADRAO)
+        if ordem not in ORDENS_COLUNAS:
+            raise ValueError(
+                "ordem_colunas invalida: %r (use uma de %r)"
+                % (ordem, ORDENS_COLUNAS))
+        return ordem
+
+    @classmethod
+    def columnnames(cls, projeto, config):
         column_names=['file','index','time','x','y','pressure', 'status', 'cat1']
-        ss = cls.project.segmenttree
+        ss = projeto.segmenttree
         lvls = range(1,ss.getLevelCount()+1)
         column_names.extend([u'cat1.L%d'%l for l in lvls])
-        
-        if len(cls.project.trial_cond_vars):
-            column_names.extend(cls.project.trial_cond_vars.dtype.names)
-            
+
+        if len(projeto.trial_cond_vars):
+            nomes_cond = list(projeto.trial_cond_vars.dtype.names)
+            if cls._ordem_colunas(config) == 'customreports':
+                column_names = nomes_cond + column_names
+            else:
+                column_names.extend(nomes_cond)
+
         return column_names
 
     @classmethod
-    def datarowcount(cls):
-        return cls.project.pendata.shape[0]
+    def datarows(cls, projeto, config):
+        pendata = projeto.pendata
 
-    @classmethod
-    def datarows(cls):
-        pendata = cls.project.pendata
-
-        ss = cls.project.segmenttree
+        ss = projeto.segmenttree
         sfile=ss.name
 
         lvls = range(1,ss.getLevelCount()+1)
@@ -55,9 +83,11 @@ class PenSampleReportExporter(ReportExporter):
         segs_by_lvl=ss.getLeveledSegments()
         catname = ss.name
 
+        cond_primeiro = cls._ordem_colunas(config) == 'customreports'
+
         cvcolcount=0
-        if len(cls.project.trial_cond_vars):
-            cvcolcount=len(cls.project.trial_cond_vars.dtype.names)
+        if len(projeto.trial_cond_vars):
+            cvcolcount=len(projeto.trial_cond_vars.dtype.names)
 
         for i in range(pendata.shape[0]):
             dp=pendata[i]
@@ -83,10 +113,17 @@ class PenSampleReportExporter(ReportExporter):
                 rowdata.append(dpsegname)
 
             if cvcolcount:
-                tcv=cls.project.getTrialConditionsForSample(i)
-                if tcv is not None:  
-                    rowdata.extend(tcv)
+                tcv=projeto.getTrialConditionsForSample(i)
+                if tcv is None:
+                    tcv = [cls.missingval for _ in range(cvcolcount)]
                 else:
-                    rowdata.extend([cls.missingval for i in range(cvcolcount)])
+                    tcv = list(tcv)
+                if cond_primeiro:
+                    # Com o bloco de condicao na frente, a linha continua curta
+                    # no FIM quando o `break` acima corta os niveis de segmento,
+                    # entao o padding do ReportExporter segue valendo.
+                    rowdata = tcv + rowdata
+                else:
+                    rowdata.extend(tcv)
             yield rowdata
 

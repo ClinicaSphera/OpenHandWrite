@@ -28,6 +28,7 @@ português do Brasil.
 |---|---|---|
 | [[01-arquitetura/ARQUITETURA_WEB\|Arquitetura Web]] | `concept` | Decisão de arquitetura, as 7 fases e por que Pyodide foi descartado |
 | [[02-procedimentos/SETUP_NUCLEO_PY3\|Setup do Núcleo Py3]] | `procedure` | Instalar, rodar o CLI e os testes |
+| [[02-procedimentos/GERAR_RELATORIOS\|Gerar Relatórios]] | `procedure` | Relatório avulso, lote sobre o corpus e a rede de regressão |
 | [[03-referencia/DECISOES_PORT\|Decisões do Port]] | `reference` | Divergências deliberadas em relação ao desktop e sua justificativa |
 
 ## Estado das fases
@@ -35,7 +36,7 @@ português do Brasil.
 | Fase | Título | Estado |
 |---|---|---|
 | 1 | Núcleo Python 3 headless, sem Qt | ✅ concluída |
-| 2 | Relatórios + CLI em lote + regressão congelada | pendente |
+| 2 | Relatórios + CLI em lote + regressão congelada | ✅ concluída |
 | 3 | Fidelidade numérica contra o oráculo do desktop | pendente |
 | 4 | HDF5 ioHub: poda de trials e contrato de ingestão | parcialmente antecipada na Fase 1 |
 | 5 | Persistência `.mwz` + API HTTP de leitura | pendente |

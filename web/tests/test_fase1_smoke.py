@@ -65,9 +65,11 @@ def test_importa_sem_qt():
 def test_dois_arquivos_mesmo_processo():
     """O contador de ids de segmento tem que reiniciar a cada arquivo.
 
-    Trava a correcao de segment.py:_clearSegmentCache (o legado zerava `_id`,
-    atributo inexistente, em vez de `_nextid`). Sem ela a raiz do 2o projeto
-    recebe id != 0 e a regra "amostra nao segmentada == segment_id 0" quebra.
+    O legado dependia de _clearSegmentCache() para zerar um contador global (e
+    zerava o atributo errado, `_id` em vez de `_nextid`, entao nunca reiniciava
+    de fato). Hoje o contador e por arvore (segment.py, _EstadoDaArvore) e a
+    raiz de todo projeto nasce com id 0 sem depender de limpeza nenhuma - o que
+    tambem mantem valida a regra "amostra nao segmentada == segment_id 0".
     """
     from markwrite_core.project import MarkWriteProject
 

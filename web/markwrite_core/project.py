@@ -177,8 +177,13 @@ class MarkWriteProject(object):
                     #print fext, self.project_file_extension,
                     # self.project_file_extension == fext
                     # Load raw data from file for use in project
-                    self._createNewProject(file_path, fimporter)
+                    # fimporter() cria um importador NOVO para esta carga: o
+                    # handle do arquivo e as variaveis de condicao ficam nele,
+                    # nao na classe (ver file_io.DataImporter).
+                    self._createNewProject(file_path, fimporter())
                 else:
+                    # Para .mwp o "loader" e a funcao readPickle, nao uma
+                    # classe: nao ha o que instanciar.
                     self._openFromProjectFile(file_path, fimporter)
             else:
                 logger.error("Unsupported file type: %s", file_path)
@@ -654,8 +659,10 @@ class MarkWriteProject(object):
 
     def _createNewProject(self, file_path, fimporter):  # , condvars=None,
         # stime_var=None, etime_var=None):
-        PenDataSegmentCategory._clearSegmentCache()
-
+        # _clearSegmentCache() saiu: nao ha mais cache global de segmentos para
+        # zerar. Cada arvore nasce com contador de ids e indice proprios
+        # (segment.py, _EstadoDaArvore), entao a raiz deste projeto ja recebe
+        # id 0 sem depender de o projeto anterior ter sido limpo.
         self._updateProjectFileInfo(file_path, saved=False)
         self._updatePenDataFileInfo(file_path)
 
@@ -1220,7 +1227,6 @@ class MarkWriteProject(object):
 
         :return:
         '''
-        PenDataSegmentCategory._clearSegmentCache()
         self._progresso(10, 'ABRINDO_PROJETO')
         projdict = fimporter(*os.path.split(proj_file_path))
         # list() e obrigatorio: no Python 3 .keys() devolve uma view, que nao

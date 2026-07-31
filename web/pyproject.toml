@@ -1,0 +1,23 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "markwrite-core"
+version = "0.1.0"
+description = "Nucleo headless do MarkWrite (port Python 3 do legado em src/markwrite)"
+requires-python = ">=3.11"
+# ponytail: numpy<2 pinado mata np.int (parse_strokes.py:140,144), np.in1d (detect_peaks.py:113) e percentile(interpolation=) (file_io.py:317) de uma vez; destravar quando os 4 estiverem migrados e o oraculo da Fase 3 estiver verde.
+dependencies = [
+    "numpy<2",
+    "scipy",
+    "tables",
+    "pytest",
+]
+
+[tool.setuptools]
+packages = [
+    "markwrite_core",
+    "markwrite_core.sigproc",
+    "markwrite_core.reports",
+]

@@ -37,6 +37,8 @@ Correção deliberada de uma limitação do original: a segmentação manual ref
 
 ## Requisitos não funcionais
 
+- **Idioma: português (pt-BR) em todo o produto** — decisão do usuário (2026-07-31): interface da PWA, relatórios (PDF e export), nomes de tarefas/protocolos, mensagens de erro ao usuário e documentação. Commits e comentários de código também em português; identificadores de código permanecem em inglês.
+
 - **Nunca perder dado de sessão** — persistência incremental durante a captura; anomalias viram eventos registrados, não falhas.
 - **LGPD desde o início** — dados de saúde, inclusive de menores: criptografia em repouso, consentimento registrado, residência de dados no Brasil.
 - **Honestidade de capacidade** — métricas dependentes de pressão/hover/tilt são omitidas (e declaradas como indisponíveis) quando o hardware não as fornece; nunca exibir zero como se fosse medida.
